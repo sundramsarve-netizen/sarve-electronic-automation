@@ -7,6 +7,13 @@ dotenv.config();
 
 const app = express();
 app.use(express.json());
+app.get("/check-env", (req, res) => {
+  res.json({
+    clientId: !!process.env.GOOGLE_CLIENT_ID,
+    clientSecret: !!process.env.GOOGLE_CLIENT_SECRET,
+    redirectUri: !!process.env.GOOGLE_REDIRECT_URI
+  });
+});
 
 const oauthStates = new Map();
 
