@@ -2,8 +2,7 @@
 // Needs GEMINI_API_KEY. GEMINI_MODEL is optional.
 
 const API_URL = "https://generativelanguage.googleapis.com/v1beta/interactions";
-const DEFAULT_MODEL = "gemini-3.8-flash";
-
+const DEFAULT_MODEL = "gemini-3.5-flash-lite";
 const FORMATS = {
   short: "a YouTube Short of 30 to 50 seconds (about 80 to 110 spoken Hindi words)",
   long: "a YouTube long video of 4 to 6 minutes (about 550 to 800 spoken Hindi words)"
