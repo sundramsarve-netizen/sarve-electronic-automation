@@ -4,6 +4,7 @@ import dotenv from "dotenv";
 import crypto from "crypto";
 import multer from "multer";
 import fs from "fs";
+import { generateScript } from "./studio/script.js";
 dotenv.config();
 
 // Stop at startup if a required setting is missing (names are logged, never values)
@@ -172,6 +173,30 @@ app.post("/upload-video", requireApiKey, receiveVideo, async (req, res) => {
         console.error("Temp file cleanup failed:", err.message);
       });
     }
+  }
+});
+app.post("/generate-script", requireApiKey, async (req, res) => {
+  try {
+    const { topic, format } = req.body || {};
+    const script = await generateScript({ topic, format });
+    res.json({ success: true, script });
+  } catch (error) {
+    console.error("Script error:", error.message);
+    res.status(error.status || 500).json({
+      error: error.status ? error.message : "Script generation failed"
+    });
+  }
+});
+app.post("/generate-script", requireApiKey, async (req, res) => {
+  try {
+    const { topic, format } = req.body || {};
+    const script = await generateScript({ topic, format });
+    res.json({ success: true, script });
+  } catch (error) {
+    console.error("Script error:", error.message);
+    res.status(error.status || 500).json({
+      error: error.status ? error.message : "Script generation failed"
+    });
   }
 });
 
