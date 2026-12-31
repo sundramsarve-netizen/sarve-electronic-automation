@@ -2,7 +2,8 @@ import express from "express";
 import { google } from "googleapis";
 import dotenv from "dotenv";
 import crypto from "crypto";
-
+import multer from "multer";
+import fs from "fs";
 dotenv.config();
 
 const app = express();
@@ -103,6 +104,62 @@ app.get("/oauth2callback", async (req, res) => {
   } catch (err) {
     console.error("OAuth error:", err.message);
     res.status(500).send("Google authorization failed. Please try again.");
+  }
+});
+const upload = multer({ dest: "uploads/" });
+
+app.post("/upload-video", (req, res, next) => {
+  const key = req.get("x-api-key");
+
+  if (!process.env.UPLOAD_API_KEY || key !== process.env.UPLOAD_API_KEY) {
+    return res.status(401).json({
+      error: "Unauthorized"
+    });
+  }
+
+  next();
+}, upload.single("video"), async (req, res) => {
+  try {
+    if (!req.file) {
+      return res.status(400).json({ error: "Video file missing" });
+    }
+
+    const oauth2Client = getOAuthClient();
+    oauth2Client.setCredentials({
+      refresh_token: process.env.GOOGLE_REFRESH_TOKEN
+    });
+
+    const youtube = google.youtube({
+      version: "v3",
+      auth: oauth2Client
+    });
+
+    const response = await youtube.videos.insert({
+      part: ["snippet", "status"],
+      requestBody: {
+        snippet: {
+          title: req.body.title || "Sarve Electronic Video",
+          description: req.body.description || "Sarve Electronic",
+          tags: ["SarveElectronic", "Electronics", "Arduino"],
+          categoryId: "28"
+        },
+        status: {
+          privacyStatus: "private"
+        }
+      },
+      media: {
+        body: fs.createReadStream(req.file.path)
+      }
+    });
+
+    res.json({
+      success: true,
+      videoId: response.data.id,
+      privacy: "private"
+    });
+  } catch (error) {
+    console.error(error.message);
+    res.status(500).json({ error: "Video upload failed" });
   }
 });
 
