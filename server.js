@@ -325,18 +325,18 @@ app.post(
             model: "bulbul:v3",
             speaker: "shubh",
             language_code: "hi-IN",
-            pace: 1.0,
-            pitch: 0,
-            loudness: 1.0,
             output_audio_codec: "mp3"
           })
         }
       );
 
       if (!response.ok) {
+        const details = await response.text().catch(() => "");
+
         console.error(
           "Sarvam API returned status:",
-          response.status
+          response.status,
+          details.slice(0, 1000)
         );
 
         return res.status(502).json({
@@ -350,6 +350,8 @@ app.post(
         !Array.isArray(result.audios) ||
         !result.audios[0]
       ) {
+        console.error("Sarvam returned no audio:", result);
+
         return res.status(502).json({
           error: "Sarvam audio was not returned"
         });
