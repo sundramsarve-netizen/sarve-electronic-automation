@@ -14,8 +14,16 @@ app.get("/check-env", (req, res) => {
     redirectUri: !!process.env.GOOGLE_REDIRECT_URI
   });
 });
-
 const oauthStates = new Map();
+
+setInterval(() => {
+  const now = Date.now();
+  for (const [state, createdAt] of oauthStates.entries()) {
+    if (now - createdAt > 10 * 60 * 1000) {
+      oauthStates.delete(state);
+    }
+  }
+}, 60 * 1000);
 
 function getOAuthClient() {
   return new google.auth.OAuth2(
