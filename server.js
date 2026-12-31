@@ -14,7 +14,8 @@ const REQUIRED_ENV = [
   "GOOGLE_CLIENT_SECRET",
   "GOOGLE_REFRESH_TOKEN",
   "UPLOAD_API_KEY",
-  "SARVAM_API_KEY"
+  "SARVAM_API_KEY",
+  "GEMINI_API_KEY"
 ];
 
 const missingEnv = REQUIRED_ENV.filter(
@@ -22,11 +23,15 @@ const missingEnv = REQUIRED_ENV.filter(
 );
 
 if (missingEnv.length > 0) {
-  console.error("Missing environment variables:", missingEnv.join(", "));
+  console.error(
+    "Missing environment variables:",
+    missingEnv.join(", ")
+  );
   process.exit(1);
 }
 
 const MAX_VIDEO_MB = 200;
+const MAX_VOICE_CHARS = 2500;
 const app = express();
 
 app.use(express.json({ limit: "100kb" }));
@@ -47,7 +52,9 @@ app.get("/check-env", (req, res) => {
     clientId: !!process.env.GOOGLE_CLIENT_ID,
     clientSecret: !!process.env.GOOGLE_CLIENT_SECRET,
     refreshToken: !!process.env.GOOGLE_REFRESH_TOKEN,
-    sarvamApiKey: !!process.env.SARVAM_API_KEY
+    uploadApiKey: !!process.env.UPLOAD_API_KEY,
+    sarvamApiKey: !!process.env.SARVAM_API_KEY,
+    geminiApiKey: !!process.env.GEMINI_API_KEY
   });
 });
 
@@ -189,6 +196,70 @@ function describeUploadError(error) {
   return [502, "Video upload failed"];
 }
 
+// Sarvam AI voice generator
+async function generateSarvamAudio(text) {
+  if (
+    typeof text !== "string" ||
+    !text.trim() ||
+    text.length > MAX_VOICE_CHARS
+  ) {
+    const error = new Error(
+      `Voice text must be 1 to ${MAX_VOICE_CHARS} characters`
+    );
+    error.status = 400;
+    throw error;
+  }
+
+  const response = await fetch(
+    "https://api.sarvam.ai/text-to-speech",
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "api-subscription-key": process.env.SARVAM_API_KEY
+      },
+      body: JSON.stringify({
+        text: text.trim(),
+        model: "bulbul:v3",
+        speaker: "shubh",
+        language_code: "hi-IN",
+        pace: 1.0,
+        pitch: 0,
+        loudness: 1.0,
+        output_audio_codec: "mp3"
+      }),
+      signal: AbortSignal.timeout(90000)
+    }
+  );
+
+  if (!response.ok) {
+    const details = await response.text().catch(() => "");
+
+    console.error(
+      "Sarvam API error:",
+      response.status,
+      details.slice(0, 500)
+    );
+
+    const error = new Error("Sarvam voice generation failed");
+    error.status = 502;
+    throw error;
+  }
+
+  const result = await response.json();
+
+  if (
+    !Array.isArray(result.audios) ||
+    !result.audios[0]
+  ) {
+    const error = new Error("Sarvam audio was not returned");
+    error.status = 502;
+    throw error;
+  }
+
+  return Buffer.from(result.audios[0], "base64");
+}
+
 // YouTube video upload
 app.post(
   "/upload-video",
@@ -294,76 +365,17 @@ app.post(
   }
 );
 
-// Sarvam AI Hindi male voice generation
+// Sarvam AI voice generation
 app.post(
   "/generate-voice",
   requireApiKey,
   async (req, res) => {
     try {
-      const { text } = req.body || {};
-
-      if (
-        typeof text !== "string" ||
-        !text.trim() ||
-        text.length > 2500
-      ) {
-        return res.status(400).json({
-          error: "Text must be 1 to 2500 characters"
-        });
-      }
-
-      const response = await fetch(
-        "https://api.sarvam.ai/text-to-speech",
-        {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "api-subscription-key": process.env.SARVAM_API_KEY
-          },
-          body: JSON.stringify({
-            text: text.trim(),
-            model: "bulbul:v3",
-            speaker: "shubh",
-            language_code: "hi-IN",
-            output_audio_codec: "mp3"
-          })
-        }
-      );
-
-      if (!response.ok) {
-        const details = await response.text().catch(() => "");
-
-        console.error(
-          "Sarvam API returned status:",
-          response.status,
-          details.slice(0, 1000)
-        );
-
-        return res.status(502).json({
-          error: "Sarvam voice generation failed"
-        });
-      }
-
-      const result = await response.json();
-
-      if (
-        !Array.isArray(result.audios) ||
-        !result.audios[0]
-      ) {
-        console.error("Sarvam returned no audio:", result);
-
-        return res.status(502).json({
-          error: "Sarvam audio was not returned"
-        });
-      }
-
-      const audio = Buffer.from(
-        result.audios[0],
-        "base64"
+      const audio = await generateSarvamAudio(
+        req.body?.text
       );
 
       res.setHeader("Content-Type", "audio/mpeg");
-
       res.setHeader(
         "Content-Disposition",
         'attachment; filename="sarve-voice.mp3"'
@@ -373,11 +385,65 @@ app.post(
     } catch (error) {
       console.error("Voice error:", error.message);
 
-      if (!res.headersSent) {
-        res.status(502).json({
-          error: "Voice generation failed"
+      res.status(error.status || 502).json({
+        error: error.status
+          ? error.message
+          : "Voice generation failed"
+      });
+    }
+  }
+);
+
+// Generate script and voice together
+app.post(
+  "/generate-content",
+  requireApiKey,
+  async (req, res) => {
+    try {
+      const { topic, format } = req.body || {};
+
+      // Step 1: Generate Hindi script
+      const script = await generateScript({
+        topic,
+        format
+      });
+
+      // Step 2: Combine scene narration
+      const narration = script.scenes
+        .map((scene) => scene.narration)
+        .join(" ");
+
+      if (narration.length > MAX_VOICE_CHARS) {
+        return res.status(400).json({
+          error:
+            "Script narration is too long for one voice request. Try a Short format.",
+          script
         });
       }
+
+      // Step 3: Generate Sarvam MP3
+      const audio = await generateSarvamAudio(narration);
+
+      // Step 4: Return script and audio
+      res.json({
+        success: true,
+        script,
+        voice: {
+          filename: "sarve-voice.mp3",
+          speaker: "shubh",
+          language: "hi-IN",
+          mimeType: "audio/mpeg",
+          audioBase64: audio.toString("base64")
+        }
+      });
+    } catch (error) {
+      console.error("Content generation error:", error.message);
+
+      res.status(error.status || 502).json({
+        error: error.status
+          ? error.message
+          : "Content generation failed"
+      });
     }
   }
 );
