@@ -1,3 +1,4 @@
+
 {
   "name": "sarve-electronic-automation",
   "version": "1.0.0",
@@ -9,6 +10,7 @@
     "express": "^4.21.2",
     "googleapis": "^144.0.0",
     "dotenv": "^16.4.7",
-    "multer": "^2.5.0"
+    "multer": "^2.5.0",
+    "ffmpeg-static": "^5.2.0"
   }
 }
