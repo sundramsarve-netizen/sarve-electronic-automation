@@ -1,4 +1,7 @@
-
+import { spawn } from "node:child_process";
+import os from "node:os";
+import path from "node:path";
+import ffmpegPath from "ffmpeg-static";
 import express from "express";
 import { google } from "googleapis";
 import dotenv from "dotenv";
@@ -444,6 +447,166 @@ app.post(
           ? error.message
           : "Content generation failed"
       });
+    }
+  }
+);
+
+// Automatic MP4 Video Generator
+function createVideoWithFFmpeg(audioPath, outputPath, format) {
+  return new Promise((resolve, reject) => {
+    if (!ffmpegPath) {
+      return reject(new Error("FFmpeg binary not found"));
+    }
+
+    const size =
+      format === "short" ? "1080x1920" : "1920x1080";
+
+    const args = [
+      "-y",
+      "-f", "lavfi",
+      "-i", `color=c=0x071b35:s=${size}:r=30`,
+      "-i", audioPath,
+      "-map", "0:v:0",
+      "-map", "1:a:0",
+      "-c:v", "libx264",
+      "-preset", "veryfast",
+      "-tune", "stillimage",
+      "-pix_fmt", "yuv420p",
+      "-c:a", "aac",
+      "-b:a", "128k",
+      "-shortest",
+      "-movflags", "+faststart",
+      outputPath
+    ];
+
+    const process = spawn(ffmpegPath, args);
+    let errorText = "";
+
+    process.stderr.on("data", (data) => {
+      errorText += data.toString();
+      if (errorText.length > 4000) {
+        errorText = errorText.slice(-4000);
+      }
+    });
+
+    process.on("error", reject);
+
+    process.on("close", (code) => {
+      if (code === 0) {
+        resolve();
+      } else {
+        console.error("FFmpeg error:", errorText);
+        reject(new Error("MP4 video creation failed"));
+      }
+    });
+  });
+}
+
+// Generate Hindi script, voice and MP4 video
+app.post(
+  "/generate-video",
+  requireApiKey,
+  async (req, res) => {
+    let tempDir;
+
+    try {
+      const { topic, format = "short" } = req.body || {};
+
+      if (
+        typeof topic !== "string" ||
+        !topic.trim() ||
+        topic.length > 300
+      ) {
+        return res.status(400).json({
+          error: "Please provide a valid video topic"
+        });
+      }
+
+      if (!["short", "long"].includes(format)) {
+        return res.status(400).json({
+          error: "Format must be short or long"
+        });
+      }
+
+      // Step 1: Generate Hindi script
+      const script = await generateScript({
+        topic: topic.trim(),
+        format
+      });
+
+      if (
+        !script ||
+        !Array.isArray(script.scenes) ||
+        script.scenes.length === 0
+      ) {
+        throw new Error("Valid script scenes were not generated");
+      }
+
+      // Step 2: Combine narration
+      const narration = script.scenes
+        .map((scene) => scene.narration)
+        .filter((line) => typeof line === "string" && line.trim())
+        .join(" ");
+
+      if (!narration || narration.length > MAX_VOICE_CHARS) {
+        return res.status(400).json({
+          error: "Narration is too long. Please try a shorter topic."
+        });
+      }
+
+      // Step 3: Generate Hindi AI voice
+      const audio = await generateSarvamAudio(narration);
+
+      // Step 4: Create temporary files
+      tempDir = await fs.promises.mkdtemp(
+        path.join(os.tmpdir(), "sarve-video-")
+      );
+
+      const audioPath = path.join(tempDir, "voice.mp3");
+      const outputPath = path.join(tempDir, "sarve-video.mp4");
+
+      await fs.promises.writeFile(audioPath, audio);
+
+      // Step 5: Create MP4 using FFmpeg
+      await createVideoWithFFmpeg(
+        audioPath,
+        outputPath,
+        format
+      );
+
+      // Step 6: Send MP4 to the user
+      res.download(
+        outputPath,
+        "sarve-electronic-video.mp4",
+        async (error) => {
+          await fs.promises.rm(tempDir, {
+            recursive: true,
+            force: true
+          }).catch(() => {});
+
+          if (error) {
+            console.error("Video download error:", error.message);
+          }
+        }
+      );
+
+    } catch (error) {
+      console.error("Video generation error:", error.message);
+
+      if (tempDir) {
+        await fs.promises.rm(tempDir, {
+          recursive: true,
+          force: true
+        }).catch(() => {});
+      }
+
+      if (!res.headersSent) {
+        res.status(error.status || 500).json({
+          error: error.status
+            ? error.message
+            : "Automatic video generation failed"
+        });
+      }
     }
   }
 );
