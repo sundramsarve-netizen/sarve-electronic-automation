@@ -503,6 +503,7 @@ function createVideoWithFFmpeg(audioPath, outputPath, format) {
 }
 
 // Generate Hindi script, voice and MP4 video
+
 app.post(
   "/generate-video",
   requireApiKey,
@@ -510,6 +511,7 @@ app.post(
     let tempDir;
 
     try {
+      
       const { topic, format = "short" } = req.body || {};
 
       if (
@@ -529,6 +531,7 @@ app.post(
       }
 
       // Step 1: Generate Hindi script
+      console.log("VIDEO STEP 1: Starting script generation");
       const script = await generateScript({
         topic: topic.trim(),
         format
